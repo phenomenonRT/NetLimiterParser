@@ -104,6 +104,9 @@ namespace NetLimiterParser
         private Label _lblAppsInfo;
         private RoundButton _btnExportAppDomains;
         private Label _lblDomainsInfo;
+        private CheckBox _chkExcludeLocalApps;
+        private CheckBox _chkExcludeLocalDomains;
+        private bool _suppressExcludeLocal;
         private RoundButton _btnLoadMore;
         private RoundButton _btnReloadTransfers;
         private Label _lblDetailApp;

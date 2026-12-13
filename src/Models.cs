@@ -92,6 +92,46 @@ namespace NetLimiterParser
             if (utc == DateTime.MinValue) return "";
             return utc.ToLocalTime().ToString("dd.MM.yyyy HH:mm:ss", CultureInfo.CurrentCulture);
         }
+
+        /// <summary>
+        /// Локальные, служебные и неразобранные адреса, которые не имеют смысла
+        /// в выгрузке IP/доменов для маршрутизации.
+        /// </summary>
+        public static bool IsLocalOrSpecial(string ip)
+        {
+            if (string.IsNullOrWhiteSpace(ip)) return true;
+
+            IPAddress address;
+            if (!IPAddress.TryParse(ip.Trim(), out address)) return true;
+
+            if (address.AddressFamily == AddressFamily.InterNetwork)
+            {
+                byte[] b = address.GetAddressBytes();
+                if (b[0] == 0) return true;                                  // 0.0.0.0/8
+                if (b[0] == 10) return true;                                 // 10.0.0.0/8
+                if (b[0] == 100 && b[1] >= 64 && b[1] <= 127) return true;   // 100.64.0.0/10
+                if (b[0] == 127) return true;                                // 127.0.0.0/8
+                if (b[0] == 169 && b[1] == 254) return true;                 // 169.254.0.0/16
+                if (b[0] == 172 && b[1] >= 16 && b[1] <= 31) return true;    // 172.16.0.0/12
+                if (b[0] == 192 && b[1] == 168) return true;                 // 192.168.0.0/16
+                if (b[0] >= 224) return true;                                // multicast, reserved, broadcast
+                return false;
+            }
+
+            if (address.AddressFamily == AddressFamily.InterNetworkV6)
+            {
+                if (address.IsIPv4MappedToIPv6)
+                    return IsLocalOrSpecial(address.MapToIPv4().ToString());
+                if (IPAddress.IPv6Any.Equals(address) || IPAddress.IPv6Loopback.Equals(address)) return true;
+                if (address.IsIPv6LinkLocal || address.IsIPv6SiteLocal || address.IsIPv6Multicast) return true;
+
+                byte[] b = address.GetAddressBytes();
+                if ((b[0] & 0xFE) == 0xFC) return true;                      // fc00::/7
+                return false;
+            }
+
+            return true;
+        }
     }
 
     internal static class DisplayNames
@@ -194,6 +234,34 @@ namespace NetLimiterParser
         {
             AppPath = "";
             Category = "";
+        }
+    }
+
+    internal sealed class CompanionRow
+    {
+        public int AppId { get; set; }
+        public string AppPath { get; set; }
+        public string Category { get; set; }
+        public long Connections { get; set; }
+        public long InBytes { get; set; }
+        public long OutBytes { get; set; }
+        public DateTime LastUtc { get; set; }
+        public string Protocols { get; set; }
+        public string Endpoints { get; set; }
+        public bool AlreadyInCategory { get; set; }
+        public bool CanAddRule { get; set; }
+
+        public long TotalBytes
+        {
+            get { return InBytes + OutBytes; }
+        }
+
+        public CompanionRow()
+        {
+            AppPath = "";
+            Category = "";
+            Protocols = "";
+            Endpoints = "";
         }
     }
 

@@ -61,7 +61,7 @@ namespace NetLimiterParser
 
             if (values.Count == 0)
                 throw new InvalidOperationException(domains
-                    ? "Для этой программы за выбранный период не найдено доменных имён."
+                    ? "За выбранный период не найдено доменных имён."
                     : "Нет IP-адресов для экспорта.");
 
             values.Sort(StringComparer.OrdinalIgnoreCase);
@@ -82,10 +82,15 @@ namespace NetLimiterParser
         public static void ExportVirtual<T>(VirtualGrid<T> grid, string path) where T : class
         {
             if (grid == null) throw new ArgumentNullException("grid");
-            if (grid.Items.Count == 0)
+            ExportVirtualItems(grid.Columns, grid.Items, path);
+        }
+
+        public static void ExportVirtualItems<T>(List<GridColumn<T>> columns, IList<T> items, string path) where T : class
+        {
+            if (columns == null) throw new ArgumentNullException("columns");
+            if (items == null || items.Count == 0)
                 throw new InvalidOperationException("Нет данных для экспорта.");
 
-            List<GridColumn<T>> columns = grid.Columns;
             using (StreamWriter writer = new StreamWriter(path, false, new UTF8Encoding(true)))
             {
                 StringBuilder line = new StringBuilder();
@@ -96,7 +101,7 @@ namespace NetLimiterParser
                 }
                 writer.WriteLine(line.ToString());
 
-                foreach (T item in grid.Items)
+                foreach (T item in items)
                 {
                     line.Length = 0;
                     for (int i = 0; i < columns.Count; i++)

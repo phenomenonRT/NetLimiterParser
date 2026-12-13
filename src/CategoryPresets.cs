@@ -5,7 +5,7 @@ namespace NetLimiterParser
 {
     internal static class CategoryPresets
     {
-        public const int CurrentVersion = 3;
+        public const int CurrentVersion = 5;
 
         public static List<CategoryDef> CreateDefaults()
         {
@@ -802,6 +802,7 @@ namespace NetLimiterParser
                 AddProc(ai, "bionic.exe");
                 AddProc(ai, "ollama app.exe");
                 AddProc(ai, "lms.exe");
+                AddProc(ai, "llama.exe");
                 AddProc(ai, "llama-server.exe");
                 AddProc(ai, "llama-cli.exe");
                 AddProc(ai, "claude*.exe");
@@ -823,6 +824,9 @@ namespace NetLimiterParser
                 AddProc(ai, "copilot.exe");
                 AddProc(ai, "anythingllm.exe");
                 AddProc(ai, "open-webui.exe");
+                AddProc(ai, "*\\pi-node\\current\\node.exe");
+                AddPort(ai, "11434");
+                AddDomain(ai, "pi.dev");
                 AddDomain(ai, "kimi.com");
                 AddDomain(ai, "kimi.ai");
                 AddDomain(ai, "moonshot.cn");
@@ -1134,6 +1138,11 @@ namespace NetLimiterParser
         private static void AddDomain(CategoryDef category, string pattern)
         {
             if (!HasRule(category, "domain", pattern)) category.Rules.Add(Domain(pattern));
+        }
+
+        private static void AddPort(CategoryDef category, string pattern)
+        {
+            if (!HasRule(category, "port", pattern)) category.Rules.Add(Port(pattern));
         }
 
         private static CategoryRule Proc(string pattern)

@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Net;
+using System.Net.Sockets;
 using System.Text;
 using System.Threading;
 
@@ -107,6 +109,72 @@ namespace NetLimiterParser
             public DomainRow Row;
             public SortedSet<string> Protocols;
             public long BestCategoryBytes;
+        }
+
+        private const long LoopbackV4Id = 2130706433L; // 127.0.0.1
+
+        private sealed class LoopbackRecord
+        {
+            public long StartMs;
+            public long DurationMs;
+            public int AppId;
+            public int Proto;
+            public int LocalPort;
+            public int RemotePort;
+            public bool Ipv6;
+            public long InBytes;
+            public long OutBytes;
+        }
+
+        private struct LoopbackPortKey : IEquatable<LoopbackPortKey>
+        {
+            public int Proto;
+            public int LocalPort;
+            public int RemotePort;
+            public bool Ipv6;
+
+            public LoopbackPortKey(int proto, int localPort, int remotePort, bool ipv6)
+            {
+                Proto = proto;
+                LocalPort = localPort;
+                RemotePort = remotePort;
+                Ipv6 = ipv6;
+            }
+
+            public bool Equals(LoopbackPortKey other)
+            {
+                return Proto == other.Proto && LocalPort == other.LocalPort &&
+                    RemotePort == other.RemotePort && Ipv6 == other.Ipv6;
+            }
+
+            public override bool Equals(object obj)
+            {
+                return obj is LoopbackPortKey && Equals((LoopbackPortKey)obj);
+            }
+
+            public override int GetHashCode()
+            {
+                unchecked
+                {
+                    int hash = Proto;
+                    hash = hash * 397 + LocalPort;
+                    hash = hash * 397 + RemotePort;
+                    hash = hash * 397 + (Ipv6 ? 1 : 0);
+                    return hash;
+                }
+            }
+        }
+
+        private sealed class CompanionAccumulator
+        {
+            public int AppId;
+            public long Connections;
+            public long InBytes;
+            public long OutBytes;
+            public DateTime LastUtc;
+            public SortedSet<string> Protocols = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
+            public List<string> Endpoints = new List<string>();
+            public bool EndpointsTruncated;
         }
 
         private readonly string _sourcePath;
@@ -640,8 +708,19 @@ namespace NetLimiterParser
 
         public List<DomainRow> LoadDomains(long fromMs, long toMs, int proto, int appId, CancellationToken token)
         {
+            if (appId > 0)
+                return LoadDomains(fromMs, toMs, proto, new int[] { appId }, token);
+
+            return LoadDomains(fromMs, toMs, proto, (IList<int>)null, token);
+        }
+
+        public List<DomainRow> LoadDomains(long fromMs, long toMs, int proto, IList<int> appIds, CancellationToken token)
+        {
             ThrowIfDisposed();
             Dictionary<string, DomainAccumulator> map = new Dictionary<string, DomainAccumulator>(StringComparer.Ordinal);
+
+            if (appIds != null && appIds.Count == 0)
+                return new List<DomainRow>();
 
             StringBuilder sql = new StringBuilder();
             List<SqliteParameter> parameters = new List<SqliteParameter>();
@@ -656,10 +735,16 @@ namespace NetLimiterParser
                 parameters.Add(new SqliteParameter(proto));
             }
 
-            if (appId > 0)
+            if (appIds != null)
             {
-                sql.Append(" AND AppId = ?");
-                parameters.Add(new SqliteParameter(appId));
+                sql.Append(" AND AppId IN (");
+                for (int i = 0; i < appIds.Count; i++)
+                {
+                    if (i > 0) sql.Append(',');
+                    sql.Append('?');
+                    parameters.Add(new SqliteParameter(appIds[i]));
+                }
+                sql.Append(')');
             }
 
             sql.Append(" GROUP BY RemoteIpId, (Flags & 2), Proto");
@@ -737,6 +822,218 @@ namespace NetLimiterParser
             });
 
             return result;
+        }
+
+        /// <summary>
+        /// Ищет программы, которые общались с указанной программой через localhost
+        /// (127.0.0.1 / ::1). Пара определяется по встречным портам: локальный порт
+        /// одной программы совпадает с удалённым портом другой и наоборот.
+        /// </summary>
+        public List<CompanionRow> LoadLocalCompanions(
+            long fromMs,
+            long toMs,
+            int appId,
+            int protoFilter,
+            CancellationToken token)
+        {
+            ThrowIfDisposed();
+            List<CompanionRow> result = new List<CompanionRow>();
+            if (appId <= 0) return result;
+
+            List<long> loopbackV6Ids = new List<long>();
+            foreach (KeyValuePair<long, Ipv6Info> pair in _v6)
+            {
+                if (IsLoopbackIpv6(pair.Value.Ip))
+                    loopbackV6Ids.Add(pair.Key);
+            }
+
+            StringBuilder sql = new StringBuilder();
+            List<SqliteParameter> parameters = new List<SqliteParameter>();
+            sql.Append("SELECT rowid, TimeStart, TimeDuration, AppId, Proto, LocalPort, RemotePort, TotalDataIn, TotalDataOut, (Flags & 2) ");
+            sql.Append("FROM Cnns WHERE TimeStart >= ? AND TimeStart <= ? AND (");
+            parameters.Add(new SqliteParameter(fromMs));
+            parameters.Add(new SqliteParameter(toMs));
+
+            sql.Append("((Flags & 2) = 0 AND RemoteIpId = ?)");
+            parameters.Add(new SqliteParameter(LoopbackV4Id));
+            for (int i = 0; i < loopbackV6Ids.Count; i++)
+            {
+                sql.Append(" OR ((Flags & 2) <> 0 AND RemoteIpId = ?)");
+                parameters.Add(new SqliteParameter(loopbackV6Ids[i]));
+            }
+            sql.Append(')');
+            sql.Append(" AND LocalPort > 0 AND RemotePort > 0");
+
+            if (protoFilter > 0)
+            {
+                sql.Append(" AND Proto = ?");
+                parameters.Add(new SqliteParameter(protoFilter));
+            }
+
+            List<LoopbackRecord> sourceRecords = new List<LoopbackRecord>();
+            Dictionary<LoopbackPortKey, List<LoopbackRecord>> peerRecords =
+                new Dictionary<LoopbackPortKey, List<LoopbackRecord>>();
+
+            using (SqliteConnection connection = OpenConnection())
+            using (SqliteStatement statement = connection.Prepare(sql.ToString()))
+            {
+                for (int i = 0; i < parameters.Count; i++)
+                {
+                    if (parameters[i].IsInteger)
+                        statement.Bind(i + 1, parameters[i].Integer);
+                    else
+                        statement.Bind(i + 1, parameters[i].Text);
+                }
+
+                while (statement.Step())
+                {
+                    if (token.IsCancellationRequested) throw new OperationCanceledException(token);
+
+                    LoopbackRecord record = new LoopbackRecord();
+                    record.StartMs = statement.GetInt64(1);
+                    record.DurationMs = statement.GetInt64(2);
+                    record.AppId = statement.GetInt32(3);
+                    record.Proto = statement.GetInt32(4);
+                    record.LocalPort = statement.GetInt32(5);
+                    record.RemotePort = statement.GetInt32(6);
+                    record.InBytes = statement.GetInt64(7);
+                    record.OutBytes = statement.GetInt64(8);
+                    record.Ipv6 = statement.GetInt64(9) != 0;
+
+                    if (record.AppId == appId)
+                    {
+                        sourceRecords.Add(record);
+                        continue;
+                    }
+
+                    LoopbackPortKey key = new LoopbackPortKey(
+                        record.Proto, record.LocalPort, record.RemotePort, record.Ipv6);
+                    List<LoopbackRecord> list;
+                    if (!peerRecords.TryGetValue(key, out list))
+                    {
+                        list = new List<LoopbackRecord>();
+                        peerRecords[key] = list;
+                    }
+                    list.Add(record);
+                }
+            }
+
+            Dictionary<int, CompanionAccumulator> companions = new Dictionary<int, CompanionAccumulator>();
+
+            foreach (LoopbackRecord source in sourceRecords)
+            {
+                if (token.IsCancellationRequested) throw new OperationCanceledException(token);
+
+                LoopbackPortKey reverse = new LoopbackPortKey(
+                    source.Proto, source.RemotePort, source.LocalPort, source.Ipv6);
+                List<LoopbackRecord> candidates;
+                if (!peerRecords.TryGetValue(reverse, out candidates)) continue;
+
+                LoopbackRecord best = null;
+                long bestDistance = long.MaxValue;
+                foreach (LoopbackRecord candidate in candidates)
+                {
+                    if (!LoopbackTimesOverlap(source, candidate)) continue;
+                    long distance = Math.Abs(source.StartMs - candidate.StartMs);
+                    if (best == null || distance < bestDistance)
+                    {
+                        best = candidate;
+                        bestDistance = distance;
+                    }
+                }
+                if (best == null) continue;
+
+                CompanionAccumulator accumulator;
+                if (!companions.TryGetValue(best.AppId, out accumulator))
+                {
+                    accumulator = new CompanionAccumulator();
+                    accumulator.AppId = best.AppId;
+                    companions[best.AppId] = accumulator;
+                }
+
+                accumulator.Connections++;
+                accumulator.InBytes += best.InBytes;
+                accumulator.OutBytes += best.OutBytes;
+                DateTime last = IpTools.FromWinMilliseconds(best.StartMs);
+                if (last > accumulator.LastUtc) accumulator.LastUtc = last;
+                accumulator.Protocols.Add(Protocols.Name(best.Proto));
+
+                string endpoint = FormatLoopbackEndpoint(source);
+                if (!accumulator.Endpoints.Contains(endpoint))
+                {
+                    if (accumulator.Endpoints.Count < 4)
+                        accumulator.Endpoints.Add(endpoint);
+                    else
+                        accumulator.EndpointsTruncated = true;
+                }
+            }
+
+            foreach (CompanionAccumulator accumulator in companions.Values)
+            {
+                if (token.IsCancellationRequested) throw new OperationCanceledException(token);
+
+                CompanionRow row = new CompanionRow();
+                row.AppId = accumulator.AppId;
+                row.AppPath = GetAppPath(accumulator.AppId);
+                row.Category = _classifier.Classify(row.AppPath, "", "", 0, 0, "").Name;
+                row.Connections = accumulator.Connections;
+                row.InBytes = accumulator.InBytes;
+                row.OutBytes = accumulator.OutBytes;
+                row.LastUtc = accumulator.LastUtc;
+                row.Protocols = string.Join(", ", new List<string>(accumulator.Protocols).ToArray());
+                row.Endpoints = JoinEndpoints(accumulator.Endpoints, accumulator.EndpointsTruncated);
+                result.Add(row);
+            }
+
+            result.Sort(delegate(CompanionRow a, CompanionRow b)
+            {
+                int cmp = b.Connections.CompareTo(a.Connections);
+                if (cmp != 0) return cmp;
+                cmp = b.TotalBytes.CompareTo(a.TotalBytes);
+                if (cmp != 0) return cmp;
+                return string.Compare(a.AppPath, b.AppPath, StringComparison.OrdinalIgnoreCase);
+            });
+
+            return result;
+        }
+
+        private static bool LoopbackTimesOverlap(LoopbackRecord a, LoopbackRecord b)
+        {
+            const long slackMs = 120000L;
+            long aEnd = a.StartMs + Math.Max(0, a.DurationMs);
+            long bEnd = b.StartMs + Math.Max(0, b.DurationMs);
+            return a.StartMs <= bEnd + slackMs && b.StartMs <= aEnd + slackMs;
+        }
+
+        private static bool IsLoopbackIpv6(string ip)
+        {
+            IPAddress address;
+            if (!IPAddress.TryParse(ip, out address)) return false;
+            if (address.AddressFamily != AddressFamily.InterNetworkV6) return false;
+            if (address.Equals(IPAddress.IPv6Loopback)) return true;
+            return address.IsIPv4MappedToIPv6 && address.MapToIPv4().Equals(IPAddress.Loopback);
+        }
+
+        private static string FormatLoopbackEndpoint(LoopbackRecord record)
+        {
+            if (record.Ipv6)
+            {
+                return "[::1]:" + record.LocalPort.ToString(CultureInfo.InvariantCulture) +
+                    " → [::1]:" + record.RemotePort.ToString(CultureInfo.InvariantCulture);
+            }
+
+            return "127.0.0.1:" + record.LocalPort.ToString(CultureInfo.InvariantCulture) +
+                " → 127.0.0.1:" + record.RemotePort.ToString(CultureInfo.InvariantCulture);
+        }
+
+        private static string JoinEndpoints(List<string> endpoints, bool truncated)
+        {
+            if (endpoints == null || endpoints.Count == 0) return "";
+
+            List<string> list = new List<string>(endpoints);
+            list.Sort(StringComparer.Ordinal);
+            string text = string.Join(", ", list.ToArray());
+            return truncated ? text + ", …" : text;
         }
 
         public TransferSummary LoadTransfers(

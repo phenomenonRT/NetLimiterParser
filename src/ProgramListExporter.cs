@@ -16,6 +16,7 @@ namespace NetLimiterParser
         public bool IncludeSubdomains { get; set; }
         public bool RemoveDuplicates { get; set; }
         public bool MergeSubnets { get; set; }
+        public bool ExcludeLocalAddresses { get; set; }
 
         public ProgramExportOptions()
         {
@@ -26,6 +27,7 @@ namespace NetLimiterParser
             IncludeSubdomains = true;
             RemoveDuplicates = true;
             MergeSubnets = true;
+            ExcludeLocalAddresses = true;
         }
     }
 

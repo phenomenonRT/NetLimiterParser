@@ -567,6 +567,14 @@ namespace NetLimiterParser
                     AppAggregate row = _appsGrid.SelectedItem;
                     return row != null ? row.AppPath : "";
                 });
+            ToolStripMenuItem exportCategory = CreateCategoryExportMenuItem(
+                delegate
+                {
+                    AppAggregate row = _appsGrid.SelectedItem;
+                    if (row != null && !string.IsNullOrEmpty(row.Category)) return row.Category;
+                    return _categoryFilter;
+                });
+            ToolStripMenuItem companions = new ToolStripMenuItem("Программы-компаньоны (localhost)…");
 
             details.Click += delegate { ShowAppDetailsDialog(); };
             copyRow.Click += delegate { CopySelectedApp(); };
@@ -585,12 +593,16 @@ namespace NetLimiterParser
                 AppAggregate row = _appsGrid.SelectedItem;
                 if (row != null) SetCategoryFilter(row.Category);
             };
+            companions.Click += delegate { ShowLocalCompanions(); };
 
             menu.Items.Add(details);
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add(copyRow);
             menu.Items.Add(copyPath);
             menu.Items.Add(exportProgram);
+            menu.Items.Add(exportCategory);
+            menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add(companions);
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add(filterApp);
             menu.Items.Add(filterCategory);
@@ -603,6 +615,15 @@ namespace NetLimiterParser
                 copyRow.Enabled = has;
                 copyPath.Enabled = has;
                 exportProgram.Enabled = has && row.AppId > 0;
+
+                string category = _categoryFilter;
+                if (has && !string.IsNullOrEmpty(row.Category)) category = row.Category;
+                exportCategory.Text = string.IsNullOrEmpty(category)
+                    ? "Экспорт IP и доменов типа"
+                    : "Экспорт IP и доменов типа «" + category + "»";
+                exportCategory.Enabled = !string.IsNullOrEmpty(category);
+                companions.Enabled = has && row.AppId > 0;
+
                 filterApp.Enabled = has;
                 filterCategory.Enabled = has;
             };
@@ -909,7 +930,16 @@ namespace NetLimiterParser
                     else if (_currentTab == 2)
                         CsvExporter.ExportVirtual(_appsGrid, dialog.FileName);
                     else if (_currentTab == 3)
-                        CsvExporter.ExportVirtual(_domainsGrid, dialog.FileName);
+                    {
+                        List<DomainRow> rows = new List<DomainRow>(_domainsGrid.Items);
+                        if (_settings.ExportExcludeLocal)
+                            rows = FilterLocalRows(rows);
+                        if (rows.Count == 0)
+                            throw new InvalidOperationException(
+                                "Нет данных для экспорта: все адреса локальные или служебные. " +
+                                "Снимите галочку «Без локальных IP».");
+                        CsvExporter.ExportVirtualItems(_domainsGrid.Columns, rows, dialog.FileName);
+                    }
 
                     SetStatus("Экспортировано: " + dialog.FileName);
                     MessageBox.Show(this,

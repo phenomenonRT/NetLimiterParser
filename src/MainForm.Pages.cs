@@ -205,7 +205,20 @@ namespace NetLimiterParser
             _btnExportAppDomains.Margin = new Padding(0, 5, 0, 5);
             _btnExportAppDomains.Enabled = false;
             _btnExportAppDomains.Click += delegate { ShowProgramExportMenu(_btnExportAppDomains); };
-            layout.Controls.Add(CreateInfoRow(_lblAppsInfo, "Сортировка — щелчок по заголовку столбца", _btnExportAppDomains, 150), 0, 0);
+
+            _chkExcludeLocalApps = CreateExcludeLocalCheckBox();
+            TableLayoutPanel appTools = new TableLayoutPanel();
+            appTools.Dock = DockStyle.Fill;
+            appTools.Margin = new Padding(0);
+            appTools.ColumnCount = 2;
+            appTools.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+            appTools.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 150f));
+            appTools.RowCount = 1;
+            appTools.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
+            appTools.Controls.Add(_chkExcludeLocalApps, 0, 0);
+            appTools.Controls.Add(_btnExportAppDomains, 1, 0);
+
+            layout.Controls.Add(CreateInfoRow(_lblAppsInfo, "Сортировка — щелчок по заголовку столбца", appTools, 340), 0, 0);
 
             _gridApps = new BufferedDataGridView();
             _gridApps.Dock = DockStyle.Fill;
@@ -248,7 +261,8 @@ namespace NetLimiterParser
             page.Controls.Add(layout);
 
             _lblDomainsInfo = Ui.Label("Сводка по IP-адресам не загружена", Theme.FontUi, Theme.MutedDark);
-            layout.Controls.Add(CreateInfoRow(_lblDomainsInfo, "Домен берётся из кэша обратных имён NetLimiter", null, 0), 0, 0);
+            _chkExcludeLocalDomains = CreateExcludeLocalCheckBox();
+            layout.Controls.Add(CreateInfoRow(_lblDomainsInfo, "Домен берётся из кэша обратных имён NetLimiter", _chkExcludeLocalDomains, 190), 0, 0);
 
             _gridDomains = new BufferedDataGridView();
             _gridDomains.Dock = DockStyle.Fill;

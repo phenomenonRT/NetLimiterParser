@@ -799,7 +799,9 @@ namespace NetLimiterParser
                                 }
                                 else
                                 {
-                                    score = 90 + Math.Min(rule.LiteralCount, 20);
+                                    // Path-scoped wildcards are more specific than a bare file name,
+                                    // so they must win over generic rules such as "node.exe".
+                                    score = (rule.ContainsSeparator ? 92 : 90) + Math.Min(rule.LiteralCount, 20);
                                 }
                             }
                             break;

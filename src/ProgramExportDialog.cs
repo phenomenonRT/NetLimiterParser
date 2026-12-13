@@ -13,6 +13,7 @@ namespace NetLimiterParser
         private readonly CheckBox _chkSubdomains;
         private readonly CheckBox _chkUnique;
         private readonly CheckBox _chkMerge;
+        private readonly CheckBox _chkExcludeLocal;
         private ProgramExportOptions _options;
 
         public ProgramExportOptions Options
@@ -20,7 +21,7 @@ namespace NetLimiterParser
             get { return _options; }
         }
 
-        public ProgramExportDialog()
+        public ProgramExportDialog(bool excludeLocalAddresses = true)
         {
             Text = "Свой формат вывода";
             Font = Theme.FontUi;
@@ -139,6 +140,16 @@ namespace NetLimiterParser
             _chkUnique.SetBounds(24, 452, 220, 24);
             Controls.Add(_chkUnique);
 
+            _chkExcludeLocal = new CheckBox();
+            _chkExcludeLocal.Text = "Не выгружать локальные и служебные IP";
+            _chkExcludeLocal.Font = Theme.FontUi;
+            _chkExcludeLocal.ForeColor = Theme.Text;
+            _chkExcludeLocal.BackColor = Color.Transparent;
+            _chkExcludeLocal.AutoSize = true;
+            _chkExcludeLocal.Checked = excludeLocalAddresses;
+            _chkExcludeLocal.SetBounds(250, 452, 370, 24);
+            Controls.Add(_chkExcludeLocal);
+
             Label outputHint = Ui.Label(
                 "TXT — значения без заголовка, по одному в строке; удобно для sing-box, " +
                 "HydraRoute Neo и MagiTrickle. CSV — один столбец с заголовком «Значение».",
@@ -186,6 +197,7 @@ namespace NetLimiterParser
                 ? -1
                 : 33 - _mask.SelectedIndex;
             options.MergeSubnets = options.Ipv4Prefix >= 0 && _chkMerge.Checked;
+            options.ExcludeLocalAddresses = _chkExcludeLocal.Checked;
 
             _options = options;
             DialogResult = DialogResult.OK;

@@ -197,6 +197,8 @@ namespace NetLimiterParser
         public bool Maximized { get; set; }
         public int PeriodMinutes { get; set; }
         public int LastTab { get; set; }
+        public int SettingsVersion { get; set; }
+        public bool ExportExcludeLocal { get; set; }
 
         public AppSettings()
         {
@@ -206,6 +208,8 @@ namespace NetLimiterParser
             Maximized = false;
             PeriodMinutes = 1440;
             LastTab = 0;
+            SettingsVersion = 2;
+            ExportExcludeLocal = true;
         }
     }
 
@@ -236,6 +240,12 @@ namespace NetLimiterParser
                 }
                 if (!ok) s.PeriodMinutes = 1440;
                 if (s.LastTab < 0 || s.LastTab > 4) s.LastTab = 0;
+
+                if (s.SettingsVersion < 2)
+                {
+                    s.ExportExcludeLocal = true;
+                    s.SettingsVersion = 2;
+                }
 
                 return s;
             }
